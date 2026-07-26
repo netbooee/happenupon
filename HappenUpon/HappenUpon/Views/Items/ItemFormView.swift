@@ -10,6 +10,8 @@ struct ItemFormView: View {
     let editingItem: ItineraryItem?
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.theme) private var theme
+    @EnvironmentObject private var notifService: NotificationService
 
     // Common
     @State private var title = ""
@@ -60,10 +62,14 @@ struct ItemFormView: View {
     // Place
     @State private var placeAddress = ""
 
-    // Journal
+    // Reminder (per-item notification toggle)
+    @State private var reminderEnabled: Bool
+
+    // Journal / Photo
     @State private var journalBody = ""
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var journalImage: UIImage?
+    @State private var journalImageData: Data?       // kept in sync with journalImage; used in save() to avoid race
     @State private var existingPhotoFilename: String?
 
     // Place search — enum avoids stale-closure issues with @State
@@ -114,10 +120,12 @@ struct ItemFormView: View {
 
             let parsedCheckOut = item.details["checkOut"].flatMap { ISO8601DateFormatter().date(from: $0) } ?? nextDay
             self._checkOut = State(initialValue: parsedCheckOut)
+            self._reminderEnabled = State(initialValue: !NotificationService.shared.isMuted(item))
         } else {
             self._time = State(initialValue: noon)
             self._hasTime = State(initialValue: true)
             self._checkOut = State(initialValue: nextDay)
+            self._reminderEnabled = State(initialValue: true)
         }
     }
 
@@ -130,6 +138,8 @@ struct ItemFormView: View {
     }
 
     private var isEditing: Bool { editingItem != nil }
+
+    @State private var showingDeleteConfirm = false
 
     var body: some View {
         Form {
@@ -177,13 +187,13 @@ struct ItemFormView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .frame(height: 80)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.ink2)
                         }
                     }
                     .buttonStyle(.plain)
                 }
-                Section("Journal Entry") {
-                    TextField("Write about your day…", text: $journalBody, axis: .vertical)
+                Section("Caption") {
+                    TextField("Write about this moment…", text: $journalBody, axis: .vertical)
                         .lineLimit(5...15)
                 }
 
@@ -196,6 +206,15 @@ struct ItemFormView: View {
                     Toggle("Set time", isOn: $hasTime)
                     if hasTime {
                         DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
+                    }
+                    if NotificationService.notifiableTypes.contains(type.rawValue) {
+                        Toggle(isOn: $reminderEnabled) {
+                            Label(
+                                reminderEnabled ? "Reminder on" : "Reminder off",
+                                systemImage: reminderEnabled ? "bell.fill" : "bell.slash"
+                            )
+                        }
+                        .tint(theme.accent)
                     }
                 }
 
@@ -211,7 +230,25 @@ struct ItemFormView: View {
                         .lineLimit(3...6)
                 }
             }
+
+            // Delete — only visible when editing an existing item
+            if isEditing {
+                Section {
+                    Button(role: .destructive) {
+                        showingDeleteConfirm = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Label("Delete \(type.label)", systemImage: "trash")
+                                .font(.system(size: 15, weight: .semibold))
+                            Spacer()
+                        }
+                    }
+                }
+            }
         }
+        .scrollContentBackground(.hidden)
+        .background(theme.bg)
         .navigationTitle(isEditing ? "Edit \(type.label)" : "Add \(type.label)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -225,7 +262,10 @@ struct ItemFormView: View {
             Task {
                 if let data = try? await selectedPhoto?.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
-                    await MainActor.run { journalImage = image }
+                    await MainActor.run {
+                        journalImageData = data
+                        journalImage = image
+                    }
                 }
             }
         }
@@ -240,6 +280,24 @@ struct ItemFormView: View {
                 activeSearch = nil
             }
         }
+        .confirmationDialog("Delete this \(type.label.lowercased())?",
+                            isPresented: $showingDeleteConfirm,
+                            titleVisibility: .visible) {
+            Button("Delete \(type.label)", role: .destructive) { deleteItem() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("This cannot be undone.")
+        }
+    }
+
+    // MARK: - Delete
+
+    private func deleteItem() {
+        guard let item = editingItem else { return }
+        // Clean up any attached photo (journal/photo items)
+        if let fn = item.details["photoFilename"] { PhotoStore.delete(fn) }
+        modelContext.delete(item)
+        onSave()
     }
 
     private func applySearchResult(_ result: PlaceResult, to target: SearchTarget) {
@@ -280,7 +338,7 @@ struct ItemFormView: View {
                 TextField("Flight # (e.g. UA837)", text: $flightNumber).autocorrectionDisabled()
                 HStack(spacing: 8) {
                     TextField("From", text: $origin).autocorrectionDisabled()
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary).font(.caption)
+                    Image(systemName: "arrow.right").foregroundStyle(theme.ink3).font(.caption)
                     TextField("To", text: $flightDestination).autocorrectionDisabled()
                 }
                 TextField("Seat", text: $seat).autocorrectionDisabled()
@@ -344,7 +402,7 @@ struct ItemFormView: View {
         Button { activeSearch = target } label: {
             Label(target.prompt, systemImage: "map")
                 .font(.subheadline)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(theme.accent)
         }
     }
 
@@ -358,7 +416,8 @@ struct ItemFormView: View {
 
         let item = editingItem ?? {
             let newItem = ItineraryItem(type: type, title: itemTitle, time: hasTime ? time : nil)
-            day.items.append(newItem)
+            newItem.day = day          // explicit back-relationship so Gallery grouping works
+            day.items = (day.items ?? []) + [newItem]
             modelContext.insert(newItem)
             return newItem
         }()
@@ -395,12 +454,28 @@ struct ItemFormView: View {
             item.details["content"] = noteContent
         case .journal:
             item.details["content"] = journalBody
-            if selectedPhoto != nil, let image = journalImage {
-                // User picked a new photo — replace any existing one
-                if let old = existingPhotoFilename { PhotoStore.delete(old) }
-                if let filename = PhotoStore.save(image) {
-                    item.details["photoFilename"] = filename
+            if selectedPhoto != nil {
+                // User picked a new photo — use stored data to avoid async race condition
+                let imageToSave = journalImageData.flatMap { UIImage(data: $0) } ?? journalImage
+                if let image = imageToSave {
+                    if let old = existingPhotoFilename { PhotoStore.delete(old) }
+                    if let filename = PhotoStore.save(image) {
+                        item.details["photoFilename"] = filename
+                    }
                 }
+            } else if let existing = existingPhotoFilename {
+                // Editing without replacing — preserve the existing photo reference
+                item.details["photoFilename"] = existing
+            }
+        }
+
+        // Apply reminder preference and reschedule
+        if NotificationService.notifiableTypes.contains(item.typeRaw) {
+            notifService.setMuted(item, muted: !reminderEnabled)
+            if reminderEnabled {
+                notifService.schedule(for: item)
+            } else {
+                notifService.cancel(for: item)
             }
         }
 

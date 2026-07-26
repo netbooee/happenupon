@@ -18,10 +18,11 @@ enum CloudSharingPresenter {
         ) {
             // Called lazily when the user taps a sharing destination
             let share = try await CloudKitSharingService.shared.shareTrip(trip)
-            print("✅ CKShare ready — recordName: \(share.recordID.recordName)")
+            print("✅ CKShare ready — rootRecordName: \(trip.cloudKitRecordName ?? "nil")")
             await MainActor.run {
-                trip.cloudKitRecordName = share.recordID.recordName
-                trip.isSharedByMe       = true
+                // cloudKitRecordName is set to the ROOT record ID inside shareTrip —
+                // do NOT overwrite it with share.recordID.recordName (that's the share record).
+                trip.isSharedByMe = true
             }
             return share
         }
@@ -30,7 +31,12 @@ enum CloudSharingPresenter {
             activityItems: [provider],
             applicationActivities: nil
         )
-        activityVC.completionWithItemsHandler = { _, _, _, _ in
+        activityVC.completionWithItemsHandler = { _, completed, _, _ in
+            if completed {
+                // Share succeeded — upload the hero image now that the record exists.
+                // This runs after the share sheet closes so it never blocks the closure.
+                Task { await CloudKitSharingService.shared.syncToCloud(trip) }
+            }
             onComplete()
         }
 

@@ -19,26 +19,34 @@ struct ParsedBooking {
 enum ParseError: LocalizedError {
     case noAPIKey
     case network(Error)
-    case httpError(Int)
+    case httpError(Int, String)
     case noContent
     case invalidJSON
 
     var errorDescription: String? {
         switch self {
-        case .noAPIKey:         return "No API key set. Add it in Settings."
-        case .network(let e):   return "Network error: \(e.localizedDescription)"
-        case .httpError(let c): return "API error (HTTP \(c)). Check your API key."
-        case .noContent:        return "No response from API."
-        case .invalidJSON:      return "Could not understand the confirmation. Try again."
+        case .noAPIKey:
+            return "No API key set. Add your Anthropic API key in Settings."
+        case .network(let e):
+            return "Network error: \(e.localizedDescription)"
+        case .httpError(let code, let msg):
+            let detail = msg.isEmpty ? "" : " — \(msg)"
+            if code == 401 { return "Invalid API key (401). Check the key in Settings." }
+            return "API error (\(code))\(detail)"
+        case .noContent:
+            return "No response from API."
+        case .invalidJSON:
+            return "Could not understand the confirmation. Try again."
         }
     }
 }
 
 struct ParseService {
-    private static let anthropicEndpoint = URL(string: "https://api.anthropic.com/v1/messages")!
-    private static let netlifyEndpoint   = URL(string: "https://happenuponapp.netlify.app/.netlify/functions/parse-email")!
-    private static let appSecret         = "claude262626"
-    private static let model             = "claude-haiku-4-5-20251001"
+    private static let anthropicEndpoint  = URL(string: "https://api.anthropic.com/v1/messages")!
+    private static let netlifyEndpoint    = URL(string: "https://happenuponapp.netlify.app/.netlify/functions/parse-email")!
+    private static let appSecret          = "claude262626"
+    private static let proModel           = "claude-haiku-4-5-20251001"   // used by Netlify proxy
+    private static let directModel        = "claude-3-5-haiku-20241022"   // broad availability for BYOK users
 
     /// Returns one or more parsed bookings from a confirmation email.
     /// Pro users route through the Netlify proxy; free users use their own API key.
@@ -67,7 +75,8 @@ struct ParseService {
         }
 
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw ParseError.httpError(http.statusCode)
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw ParseError.httpError(http.statusCode, body)
         }
 
         guard let rawText = String(data: data, encoding: .utf8) else {
@@ -80,7 +89,7 @@ struct ParseService {
     // MARK: - Free path: direct Anthropic call
 
     private static func parseDirectly(text: String) async throws -> [ParsedBooking] {
-        guard let apiKey = APIKeyService.shared.load() else { throw ParseError.noAPIKey }
+        guard let apiKey = APIKeyService.shared.load(), !apiKey.isEmpty else { throw ParseError.noAPIKey }
 
         let systemPrompt = """
         You are a travel confirmation email parser. Extract ALL bookings from the text and return ONLY valid JSON — no markdown, no explanation, no code fences.
@@ -93,8 +102,8 @@ struct ParseService {
         - Multiple passengers with different seats: combine seats with " / " (e.g. "42L / 42K").
         - Airline codes: FR = Ryanair, UA = United, BA = British Airways, AA = American, EI = Aer Lingus, IB = Iberia, VY = Vueling, EZY = easyJet, W6 = Wizz Air.
         - IATA codes: EWR = Newark, JFK = New York JFK, BCN = Barcelona, PMI = Palma de Mallorca, LHR = London Heathrow, CDG = Paris Charles de Gaulle, MAD = Madrid, etc.
-        - departureDate: the ACTUAL FLIGHT departure date in YYYY-MM-DD. In two-column airline layouts the LEFT date is departure, the RIGHT date is arrival. IGNORE any "Date of purchase", "Booking date", or "Issue date" fields — those are not flight dates.
-        - departureTime: the DEPARTURE time only (left column). Arrival time goes in "notes" as "Arrives HH:MM".
+        - departureDate: the ACTUAL FLIGHT departure date in YYYY-MM-DD. In two-column airline layouts the LEFT date is departure, the RIGHT date is arrival. In stacked layouts (two dates on consecutive lines followed by two times) the FIRST date is departure, the SECOND is arrival. IGNORE any "Date of purchase", "Booking date", "Issue date", or "Date of transaction" fields — those are purchase metadata, never flight dates.
+        - departureTime: the DEPARTURE time only (first/left time). Arrival time goes in "notes" as "Arrives HH:MM".
         - Leave fields as "" if not found. Do not guess.
 
         FLIGHT schema:
@@ -117,7 +126,7 @@ struct ParseService {
         """
 
         let requestBody: [String: Any] = [
-            "model": model,
+            "model": directModel,
             "max_tokens": 1024,
             "system": systemPrompt,
             "messages": [["role": "user", "content": "Parse this travel confirmation:\n\n\(text)"]]
@@ -125,7 +134,8 @@ struct ParseService {
 
         var request = URLRequest(url: anthropicEndpoint)
         request.httpMethod = "POST"
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue(apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                         forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
@@ -139,7 +149,12 @@ struct ParseService {
         }
 
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw ParseError.httpError(http.statusCode)
+            // Surface the API error message so the user knows what went wrong
+            let body = String(data: data, encoding: .utf8) ?? ""
+            let apiMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+                .flatMap { $0["error"] as? [String: Any] }
+                .flatMap { $0["message"] as? String }
+            throw ParseError.httpError(http.statusCode, apiMsg ?? body)
         }
 
         guard let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

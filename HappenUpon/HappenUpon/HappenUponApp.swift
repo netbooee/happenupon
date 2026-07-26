@@ -1,44 +1,9 @@
+// HappenUponApp.swift
 //
-//  HappenUponApp.swift
-//  HappenUpon
+// Entry point has moved to UIKit lifecycle:
+//   • AppDelegate  — app-level lifecycle, ModelContainer, scene configuration
+//   • SceneDelegate — window creation, CloudKit share callback
+//   • RootView     — top-level SwiftUI view with VaultStore + theme state
 //
-//  Created by Tony Martinez on 5/12/26.
-//
-
-import SwiftUI
-import SwiftData
-
-@main
-struct HappenUponApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema(versionedSchema: SchemaV1.self)
-        let modelConfiguration = ModelConfiguration(
-            schema: schema,
-            isStoredInMemoryOnly: false,
-            cloudKitDatabase: .none
-        )
-        do {
-            return try ModelContainer(
-                for: schema,
-                migrationPlan: HappenUponMigrationPlan.self,
-                configurations: [modelConfiguration]
-            )
-        } catch {
-            fatalError("Failed to create ModelContainer: \(error)")
-        }
-    }()
-
-    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @State private var vaultStore = VaultStore()
-    @StateObject private var store = StoreService.shared
-
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .environment(vaultStore)
-                .environmentObject(store)
-                .environmentObject(appDelegate)
-        }
-        .modelContainer(sharedModelContainer)
-    }
-}
+// The @main attribute and WindowGroup that previously lived here are no longer
+// needed because SceneDelegate creates the UIWindow and injects all environments.

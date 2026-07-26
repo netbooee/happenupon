@@ -4,6 +4,7 @@ import StoreKit
 struct ChangePlanSheet: View {
     @EnvironmentObject private var store: StoreService
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
 
     @State private var selectedID: String = ""
     @State private var isPurchasing = false
@@ -38,7 +39,7 @@ struct ChangePlanSheet: View {
                                     .fontWeight(.semibold)
                                 Text(currentPlanLabel)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.ink2)
                             }
                         }
                         .padding(.vertical, 2)
@@ -54,7 +55,7 @@ struct ChangePlanSheet: View {
                                     .font(.headline)
                                 Text("There's nothing to change — you're already on our best plan.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.ink2)
                                     .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
@@ -85,7 +86,7 @@ struct ChangePlanSheet: View {
                     Section {
                         if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
                             Link("Manage in App Store", destination: url)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.ink2)
                         }
                     } footer: {
                         if !isLifetime {
@@ -98,15 +99,17 @@ struct ChangePlanSheet: View {
                 if !isLifetime {
                     // Pinned action button
                     VStack(spacing: 0) {
-                        Divider()
+                        Divider().background(theme.divider)
                         switchButton
                             .padding(.horizontal)
                             .padding(.vertical, 12)
                             .padding(.bottom, 4)
                     }
-                    .background(.regularMaterial)
+                    .background(theme.bg)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(theme.bg)
             .navigationTitle("Change Plan")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -161,7 +164,7 @@ struct ChangePlanSheet: View {
         } label: {
             Group {
                 if isPurchasing {
-                    HStack { ProgressView().padding(.trailing, 4); Text("Processing…") }
+                    HStack { ProgressView().tint(.white).padding(.trailing, 4); Text("Processing…") }
                 } else if selectedID == currentID {
                     Text("Current Plan")
                 } else if let product = selectedProduct {
@@ -171,10 +174,17 @@ struct ChangePlanSheet: View {
                     Text("Select a Plan")
                 }
             }
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                (isPurchasing || selectedID == currentID || selectedProduct == nil)
+                    ? theme.accent.opacity(0.4) : theme.accent,
+                in: Capsule()
+            )
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
+        .buttonStyle(.plain)
         .disabled(isPurchasing || selectedID == currentID || selectedProduct == nil)
     }
 
@@ -205,6 +215,7 @@ struct ChangePlanSheet: View {
 // MARK: - Row
 
 private struct ChangePlanRow: View {
+    @Environment(\.theme) private var theme
     let product: Product
     let isCurrent: Bool
     let isSelected: Bool
@@ -217,10 +228,10 @@ private struct ChangePlanRow: View {
                 // Radio
                 ZStack {
                     Circle()
-                        .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: 2)
+                        .strokeBorder(isSelected ? theme.accent : theme.ink3.opacity(0.4), lineWidth: 2)
                     if isSelected {
                         Circle()
-                            .fill(Color.accentColor)
+                            .fill(theme.accent)
                             .padding(4)
                     }
                 }
@@ -231,7 +242,7 @@ private struct ChangePlanRow: View {
                         Text(product.displayName)
                             .font(.subheadline)
                             .fontWeight(.semibold)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(theme.ink)
                         if isCurrent {
                             Text("CURRENT")
                                 .font(.caption2)
@@ -244,7 +255,7 @@ private struct ChangePlanRow: View {
                     }
                     Text(priceDetail)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.ink2)
                 }
 
                 Spacer()

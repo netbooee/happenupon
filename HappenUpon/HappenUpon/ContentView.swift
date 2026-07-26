@@ -18,17 +18,21 @@ struct ContentView: View {
                 .tabItem { Label("Trips", systemImage: "airplane") }
                 .tag(0)
 
+            AtlasView()
+                .tabItem { Label("Atlas", systemImage: "globe") }
+                .tag(1)
+
             GalleryView()
                 .tabItem { Label("Gallery", systemImage: "photo.stack") }
-                .tag(1)
+                .tag(2)
 
             VaultView()
                 .tabItem { Label("Vault", systemImage: "lock.fill") }
-                .tag(2)
+                .tag(3)
 
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gear") }
-                .tag(3)
+                .tag(4)
         }
         .sheet(isPresented: $showingWelcome) {
             WelcomeView()

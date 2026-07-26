@@ -1,9 +1,10 @@
 import Foundation
 import SwiftData
+import UIKit
 
 // MARK: - Sample showcase trip (Japan, 10 days)
 // Inserted once on first launch. Marked isSample = true so it never
-// counts against the free-tier 2-trip limit.
+// counts against the free-tier 3-trip limit.
 
 enum SampleTripData {
 
@@ -15,33 +16,55 @@ enum SampleTripData {
             let export = try? decoder.decode(TripExport.self, from: data)
         else { return }
 
+        // Shift all dates so the trip always starts ~45 days from today,
+        // keeping it in "Upcoming" for every new install regardless of when
+        // the app is downloaded.
+        let cal         = Calendar.current
+        let today       = cal.startOfDay(for: Date())
+        let targetStart = cal.date(byAdding: .day, value: 45, to: today) ?? export.startDate
+        let jsonStart   = cal.startOfDay(for: export.startDate)
+        let deltaDays   = cal.dateComponents([.day], from: jsonStart, to: targetStart).day ?? 0
+
+        func shifted(_ date: Date) -> Date {
+            cal.date(byAdding: .day, value: deltaDays, to: date) ?? date
+        }
+
         let trip = Trip(
             name:        export.name,
             destination: export.destination,
             emoji:       export.emoji,
-            startDate:   export.startDate,
-            endDate:     export.endDate
+            startDate:   shifted(export.startDate),
+            endDate:     shifted(export.endDate)
         )
         trip.isSample = true
+
+        // Seed the bundled hero photo once at insertion time.
+        // HeroPhotoService copies it to Documents/TripHeroes/<UUID>.jpg —
+        // the same path used by all other trip hero photos.
+        if let heroImg = UIImage(named: "SampleJapanHero"),
+           let filename = HeroPhotoService.save(heroImg, for: trip.id) {
+            trip.heroPhotoURL = filename
+        }
+
         context.insert(trip)
 
         for dayExport in export.days {
-            let day = TripDay(date: dayExport.date)
+            let day = TripDay(date: shifted(dayExport.date))
             day.trip = trip
-            trip.days.append(day)
+            trip.days = (trip.days ?? []) + [day]
             context.insert(day)
 
             for itemExport in dayExport.items {
                 let item = ItineraryItem(
                     type:  ItemType(rawValue: itemExport.type) ?? .note,
                     title: itemExport.title,
-                    time:  itemExport.time
+                    time:  itemExport.time.map { shifted($0) }
                 )
                 item.confirmationNumber = itemExport.confirmationNumber
                 item.notes              = itemExport.notes
                 item.details            = itemExport.details
                 item.day                = day
-                day.items.append(item)
+                day.items = (day.items ?? []) + [item]
                 context.insert(item)
             }
         }
@@ -85,7 +108,9 @@ enum SampleTripData {
                 "origin": "LAX",
                 "destination": "NRT",
                 "seat": "12A",
-                "terminal": "B"
+                "terminal": "B",
+                "cabin": "Economy",
+                "duration": "11h 45m"
               }
             },
             {
@@ -633,7 +658,9 @@ enum SampleTripData {
                 "origin": "KIX",
                 "destination": "LAX",
                 "seat": "4A",
-                "terminal": "1"
+                "terminal": "1",
+                "cabin": "Business",
+                "duration": "10h 20m"
               }
             },
             {

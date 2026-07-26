@@ -24,7 +24,16 @@ final class StoreService: ObservableObject {
 
     // MARK: - Computed
 
+    #if DEBUG
+    /// Debug-only override — forces Pro mode without a real purchase.
+    /// Persisted in UserDefaults so it survives app restarts during testing.
+    @Published var debugForceProEnabled: Bool = UserDefaults.standard.bool(forKey: "debugForceProEnabled") {
+        didSet { UserDefaults.standard.set(debugForceProEnabled, forKey: "debugForceProEnabled") }
+    }
+    var isPro: Bool { debugForceProEnabled || !purchasedIDs.isEmpty }
+    #else
     var isPro: Bool { !purchasedIDs.isEmpty }
+    #endif
 
     var monthly:  Product? { products.first { $0.id == Self.monthlyID } }
     var yearly:   Product? { products.first { $0.id == Self.yearlyID } }

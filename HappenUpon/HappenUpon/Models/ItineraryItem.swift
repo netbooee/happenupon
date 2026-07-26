@@ -1,7 +1,8 @@
 import Foundation
 import SwiftData
 
-enum ItemType: String, Codable, CaseIterable {
+enum ItemType: String, Codable, CaseIterable, Identifiable {
+    var id: String { rawValue }
     case flight      = "flight"
     case hotel       = "hotel"
     case car         = "car"
@@ -24,7 +25,7 @@ enum ItemType: String, Codable, CaseIterable {
         case .cruise:     return "Cruise"
         case .note:       return "Note"
         case .place:      return "Place"
-        case .journal:    return "Journal"
+        case .journal:    return "Photo"
         }
     }
 
@@ -39,7 +40,7 @@ enum ItemType: String, Codable, CaseIterable {
         case .cruise:     return "🚢"
         case .note:       return "📋"
         case .place:      return "📍"
-        case .journal:    return "📓"
+        case .journal:    return "📷"
         }
     }
 }

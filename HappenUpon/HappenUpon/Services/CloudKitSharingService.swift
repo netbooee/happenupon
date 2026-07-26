@@ -2,6 +2,7 @@ import CloudKit
 import Combine
 import Foundation
 import SwiftData
+import UIKit
 
 // MARK: - Sharing service
 
@@ -45,27 +46,29 @@ final class CloudKitSharingService: ObservableObject {
         // --- Update existing record if already shared ---
         if let existingName = trip.cloudKitRecordName {
             let existingID = CKRecord.ID(recordName: existingName, zoneID: privateZoneID)
-            if let existingRecord = try? await privateDB.record(for: existingID) {
-                try populate(existingRecord, from: trip)
-                let savedRecord = try await privateDB.save(existingRecord)
+            // Use `try` (not `try?`) — if this throws, the error propagates to the caller
+            // instead of silently falling through and creating a NEW orphan record that
+            // replaces cloudKitRecordName, severing the recipient's connection forever.
+            let existingRecord = try await privateDB.record(for: existingID)
+            try populate(existingRecord, from: trip)
+            let savedRecord = try await privateDB.save(existingRecord)
 
-                // Return existing share if present
-                if let shareRef = savedRecord.share,
-                   let shareRecord = try? await privateDB.record(for: shareRef.recordID),
-                   let share = shareRecord as? CKShare {
-                    return share
-                }
-
-                // No share yet — must save share AND rootRecord together in one operation
-                let share = CKShare(rootRecord: savedRecord)
-                configureShare(share, for: trip)
-                let (newShareResults, _) = try await privateDB.modifyRecords(saving: [savedRecord, share], deleting: [])
-                guard let newResult = newShareResults[share.recordID],
-                      let newSaved  = try? newResult.get(),
-                      let newShare  = newSaved as? CKShare
-                else { throw SharingError.shareCreationFailed }
-                return newShare
+            // Return existing share if present
+            if let shareRef = savedRecord.share,
+               let shareRecord = try? await privateDB.record(for: shareRef.recordID),
+               let share = shareRecord as? CKShare {
+                return share
             }
+
+            // No share yet — must save share AND rootRecord together in one operation
+            let share = CKShare(rootRecord: savedRecord)
+            configureShare(share, for: trip)
+            let (newShareResults, _) = try await privateDB.modifyRecords(saving: [savedRecord, share], deleting: [])
+            guard let newResult = newShareResults[share.recordID],
+                  let newSaved  = try? newResult.get(),
+                  let newShare  = newSaved as? CKShare
+            else { throw SharingError.shareCreationFailed }
+            return newShare
         }
 
         // --- Create new record + share ---
@@ -82,6 +85,10 @@ final class CloudKitSharingService: ObservableObject {
               let saved     = try? result.get(),
               let savedShare = saved as? CKShare
         else { throw SharingError.shareCreationFailed }
+
+        // Store the ROOT record's name (not the share's record ID) so future
+        // syncToCloud calls can find and update this exact record.
+        trip.cloudKitRecordName = recordID.recordName
 
         return savedShare
     }
@@ -114,10 +121,13 @@ final class CloudKitSharingService: ObservableObject {
             let record = try await sharedDB.record(for: rootID)
             let trip = importRecord(record, into: modelContext, sharedWithMe: true)
 
-            // Subscribe to future changes on this shared record
-            if let trip {
-                await subscribeToTrip(trip, recordID: rootID)
+            guard let trip else {
+                errorMessage = "Trip data was missing or unreadable in the shared record. Ask the sender to reshare the trip."
+                return
             }
+
+            // Subscribe to future changes on this shared record
+            await subscribeToTrip(trip, recordID: rootID)
         } catch {
             errorMessage = "Couldn't import shared trip: \(error.localizedDescription)"
         }
@@ -126,28 +136,27 @@ final class CloudKitSharingService: ObservableObject {
     // MARK: - Subscribe to CloudKit changes for a shared trip
 
     func subscribeToTrip(_ trip: Trip, recordID: CKRecord.ID) async {
-        let subscriptionID = "trip-update-\(recordID.recordName)"
+        // CKRecordZoneSubscription watches ALL record changes in a zone — reliable
+        // and doesn't require field-based predicates like CKQuerySubscription does.
+        // We key the subscription ID on the zone owner so one subscription covers
+        // every shared trip from the same owner.
+        let subscriptionID = "happonupon-zone-\(recordID.zoneID.ownerName)"
 
         // Don't duplicate subscriptions
         if (try? await sharedDB.subscription(for: subscriptionID)) != nil { return }
 
-        let subscription = CKQuerySubscription(
-            recordType: "SharedTrip",
-            predicate: NSPredicate(format: "recordName == %@", recordID.recordName),
-            subscriptionID: subscriptionID,
-            options: [.firesOnRecordUpdate]
+        let subscription = CKRecordZoneSubscription(
+            zoneID: recordID.zoneID,
+            subscriptionID: subscriptionID
         )
 
         let info = CKSubscription.NotificationInfo()
-        info.title = trip.name
-        info.alertBody = "\(trip.emoji) \(trip.name) has been updated by the organizer."
-        info.shouldSendContentAvailable = true // silent push to wake app in background
-        info.soundName = "default"
+        info.shouldSendContentAvailable = true  // silent push — app refreshes in background
         subscription.notificationInfo = info
 
         do {
             try await sharedDB.save(subscription)
-            print("🔔 Subscribed to updates for trip: \(trip.name)")
+            print("🔔 Subscribed to zone updates for trip: \(trip.name)")
         } catch {
             print("🔔 Failed to subscribe: \(error)")
         }
@@ -184,7 +193,12 @@ final class CloudKitSharingService: ObservableObject {
         errorMessage = nil
         defer { isLoading = false }
 
-        do { _ = try await shareTrip(trip) }
+        do {
+            _ = try await shareTrip(trip)
+            // Upload hero image separately — keeping it out of shareTrip avoids
+            // blocking the registerCKShare closure with a large asset upload.
+            await uploadHeroAsset(for: trip)
+        }
         catch { errorMessage = "Sync failed: \(error.localizedDescription)" }
     }
 
@@ -206,6 +220,50 @@ final class CloudKitSharingService: ObservableObject {
 
         let data = try JSONEncoder().encode(TripExport(trip: trip))
         record["tripData"] = data as CKRecordValue
+        // Hero image is NOT populated here — it's uploaded separately in
+        // uploadHeroAsset(for:) so it doesn't block the registerCKShare closure.
+    }
+
+    // MARK: - Hero image upload (separate from share creation)
+
+    /// Uploads (or clears) the hero image on the shared CloudKit record.
+    /// Called from syncToCloud — never inside the registerCKShare closure so
+    /// the async image upload can't time out the share-creation flow.
+    func uploadHeroAsset(for trip: Trip) async {
+        guard trip.isSharedByMe,
+              let recordName = trip.cloudKitRecordName else { return }
+
+        let recordID = CKRecord.ID(recordName: recordName, zoneID: privateZoneID)
+        guard let record = try? await privateDB.record(for: recordID) else {
+            print("⚠️ uploadHeroAsset: could not fetch record \(recordName)")
+            return
+        }
+
+        if !trip.heroPhotoURL.isEmpty {
+            // Point CKAsset directly at the file in Documents/TripHeroes/ —
+            // avoids the temp-file race condition where iOS cleans the tmp
+            // directory before CloudKit finishes reading the asset bytes.
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let heroURL = docs
+                .appendingPathComponent("TripHeroes", isDirectory: true)
+                .appendingPathComponent((trip.heroPhotoURL as NSString).lastPathComponent)
+
+            if FileManager.default.fileExists(atPath: heroURL.path) {
+                record["heroAsset"] = CKAsset(fileURL: heroURL)
+            } else {
+                print("⚠️ uploadHeroAsset: hero file not found at \(heroURL.lastPathComponent)")
+                return
+            }
+        } else {
+            record["heroAsset"] = nil
+        }
+
+        do {
+            _ = try await privateDB.save(record)
+            print("✅ uploadHeroAsset: uploaded for '\(trip.name)'")
+        } catch {
+            print("❌ uploadHeroAsset: save failed — \(error)")
+        }
     }
 
     @discardableResult
@@ -225,10 +283,19 @@ final class CloudKitSharingService: ObservableObject {
         trip.isSharedByMe       = !sharedWithMe
         modelContext.insert(trip)
 
+        // Hero image — download from CKAsset and save locally
+        if let asset = record["heroAsset"] as? CKAsset,
+           let assetURL = asset.fileURL,
+           let imageData = try? Data(contentsOf: assetURL),
+           let image = UIImage(data: imageData),
+           let filename = HeroPhotoService.save(image, for: trip.id) {
+            trip.heroPhotoURL = filename
+        }
+
         for dayExport in export.days {
             let day = TripDay(date: dayExport.date)
             day.trip = trip
-            trip.days.append(day)
+            trip.days = (trip.days ?? []) + [day]
             modelContext.insert(day)
 
             for itemExport in dayExport.items {
@@ -241,7 +308,7 @@ final class CloudKitSharingService: ObservableObject {
                 item.notes              = itemExport.notes
                 item.details            = itemExport.details
                 item.day                = day
-                day.items.append(item)
+                day.items = (day.items ?? []) + [item]
                 modelContext.insert(item)
             }
         }
@@ -261,6 +328,24 @@ final class CloudKitSharingService: ObservableObject {
         trip.startDate   = export.startDate
         trip.endDate     = export.endDate
 
+        // Hero image — update from CKAsset if owner has uploaded one.
+        // We only clear the local hero when the record explicitly contains the
+        // heroAsset key (meaning the owner actively removed it). If the key is
+        // absent entirely, the upload just hasn't happened yet — leave whatever
+        // the recipient already has in place.
+        if let asset = record["heroAsset"] as? CKAsset,
+           let assetURL = asset.fileURL,
+           let imageData = try? Data(contentsOf: assetURL),
+           let image = UIImage(data: imageData),
+           let filename = HeroPhotoService.save(image, for: trip.id) {
+            trip.heroPhotoURL = filename
+        } else if record.allKeys().contains("heroAsset") {
+            // Key is present but nil — owner explicitly cleared the hero image
+            HeroPhotoService.delete(for: trip.id)
+            trip.heroPhotoURL = ""
+        }
+        // Key absent → hero upload pending; keep existing local image
+
         // Clear and re-import all days / items
         for day in trip.sortedDays {
             for item in day.sortedItems {
@@ -273,7 +358,7 @@ final class CloudKitSharingService: ObservableObject {
         for dayExport in export.days {
             let day = TripDay(date: dayExport.date)
             day.trip = trip
-            trip.days.append(day)
+            trip.days = (trip.days ?? []) + [day]
             modelContext.insert(day)
 
             for itemExport in dayExport.items {
@@ -286,7 +371,7 @@ final class CloudKitSharingService: ObservableObject {
                 item.notes              = itemExport.notes
                 item.details            = itemExport.details
                 item.day                = day
-                day.items.append(item)
+                day.items = (day.items ?? []) + [item]
                 modelContext.insert(item)
             }
         }

@@ -6,6 +6,7 @@ struct PlaceSearchSheet: View {
     let onSelect: (PlaceResult) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
     @StateObject private var service = PlaceSearchService()
 
     var body: some View {
@@ -35,11 +36,11 @@ struct PlaceSearchSheet: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(completion.title)
                                     .font(.subheadline)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(theme.ink)
                                 if !completion.subtitle.isEmpty {
                                     Text(completion.subtitle)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(theme.ink2)
                                 }
                             }
                             .padding(.vertical, 2)
@@ -49,6 +50,8 @@ struct PlaceSearchSheet: View {
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(theme.bg)
             .searchable(text: $service.query, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
             .navigationTitle("Search Places")
             .navigationBarTitleDisplayMode(.inline)

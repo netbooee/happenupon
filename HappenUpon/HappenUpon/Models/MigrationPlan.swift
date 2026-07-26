@@ -8,6 +8,7 @@ enum SchemaV1: VersionedSchema {
         Trip.self,
         TripDay.self,
         ItineraryItem.self,
+        PackingList.self,
     ]
 }
 

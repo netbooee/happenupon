@@ -5,6 +5,7 @@ struct ParseEmailSheet: View {
     let trip: Trip
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: StoreService
 
     @State private var emailText = ""
@@ -47,14 +48,17 @@ struct ParseEmailSheet: View {
                 Section {
                     Text("Paste a flight, hotel, car rental, restaurant, or activity confirmation below.")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.ink2)
                 }
                 Section("Confirmation Email or Text") {
                     TextEditor(text: $emailText)
                         .frame(minHeight: 200)
                         .font(.caption)
+                        .foregroundStyle(theme.ink)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(theme.bg)
 
             VStack(spacing: 12) {
                 if let error = errorMessage {
@@ -68,7 +72,7 @@ struct ParseEmailSheet: View {
                     Task { await runParse() }
                 } label: {
                     if isParsing {
-                        HStack { ProgressView().padding(.trailing, 4); Text("Parsing…") }
+                        HStack { ProgressView().tint(.white).padding(.trailing, 4); Text("Parsing…") }
                             .frame(maxWidth: .infinity)
                     } else {
                         Text("Parse & Fill")
@@ -76,13 +80,23 @@ struct ParseEmailSheet: View {
                             .fontWeight(.semibold)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(
+                    (emailText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isParsing)
+                        ? theme.accent.opacity(0.4) : theme.accent,
+                    in: Capsule()
+                )
+                .buttonStyle(.plain)
                 .disabled(emailText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isParsing)
                 .padding(.horizontal)
             }
             .padding(.vertical)
+            .background(theme.bg)
         }
+        .background(theme.bg)
         .navigationTitle("Add from Email")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -102,6 +116,17 @@ struct ParseEmailSheet: View {
                 }
             }
 
+            if dateOutsideTrip(booking.departureDate) {
+                Section {
+                    Label(
+                        "The date \(booking.departureDate) is outside \(trip.name)'s dates. You may need to add this to a different trip.",
+                        systemImage: "calendar.badge.exclamationmark"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                }
+            }
+
             Section("Detected: \(booking.type.emoji) \(booking.type.label)") {
                 HStack {
                     Text(booking.type.emoji).font(.title2)
@@ -118,7 +143,7 @@ struct ParseEmailSheet: View {
                     ForEach(detailRows(booking), id: \.0) { label, value in
                         if !value.isEmpty {
                             HStack {
-                                Text(label).foregroundStyle(.secondary)
+                                Text(label).foregroundStyle(theme.ink2)
                                 Spacer()
                                 Text(value).multilineTextAlignment(.trailing)
                             }
@@ -152,9 +177,11 @@ struct ParseEmailSheet: View {
                     parsedBookings = nil
                     errorMessage = nil
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.ink2)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(theme.bg)
         .navigationTitle("Review & Save")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -174,7 +201,7 @@ struct ParseEmailSheet: View {
             Section {
                 Label("\(bookings.count) bookings found — assign each to a day, then save.", systemImage: "checkmark.circle")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.ink2)
             }
 
             ForEach(Array(bookings.enumerated()), id: \.offset) { i, booking in
@@ -196,16 +223,16 @@ struct ParseEmailSheet: View {
                             HStack(spacing: 6) {
                                 if !booking.departureDate.isEmpty {
                                     Text(booking.departureDate)
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(theme.ink2)
                                 }
                                 if !booking.departureTime.isEmpty {
                                     Text("· \(booking.departureTime)")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(theme.ink2)
                                 }
                             }
                             if !booking.notes.isEmpty {
                                 Text(booking.notes)
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(theme.ink2)
                             }
                         }
                     }
@@ -213,11 +240,20 @@ struct ParseEmailSheet: View {
                     ForEach(detailRows(booking), id: \.0) { label, value in
                         if !value.isEmpty {
                             HStack {
-                                Text(label).foregroundStyle(.secondary).font(.caption)
+                                Text(label).foregroundStyle(theme.ink2).font(.caption)
                                 Spacer()
                                 Text(value).font(.caption).multilineTextAlignment(.trailing)
                             }
                         }
+                    }
+
+                    if dateOutsideTrip(booking.departureDate) {
+                        Label(
+                            "\(booking.departureDate) is outside this trip's dates — check you're in the right trip.",
+                            systemImage: "calendar.badge.exclamationmark"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.red)
                     }
 
                     if sortedDays.count > 1 && i < multiDayIndices.count {
@@ -242,9 +278,11 @@ struct ParseEmailSheet: View {
                     parsedBookings = nil
                     errorMessage = nil
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.ink2)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(theme.bg)
         .navigationTitle("Review & Save All")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -256,7 +294,21 @@ struct ParseEmailSheet: View {
         }
     }
 
-    // MARK: - Date matching helper
+    // MARK: - Date matching helpers
+
+    /// True when the parsed date string falls entirely outside this trip's date range.
+    /// Used to warn the user they may have opened the wrong trip.
+    private func dateOutsideTrip(_ dateString: String) -> Bool {
+        guard !dateString.isEmpty else { return false }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        guard let date = fmt.date(from: dateString) else { return false }
+        let cal  = Calendar.current
+        let day  = cal.startOfDay(for: date)
+        let start = cal.startOfDay(for: trip.startDate)
+        let end   = cal.startOfDay(for: trip.endDate)
+        return day < start || day > end
+    }
 
     /// Finds the trip day index that matches a "YYYY-MM-DD" string, or returns 0.
     private func dayIndex(for dateString: String) -> Int {
@@ -355,7 +407,8 @@ struct ParseEmailSheet: View {
         item.confirmationNumber = reviewConf.isEmpty ? nil : reviewConf
         item.notes = reviewNotes.isEmpty ? nil : reviewNotes
         item.title = reviewTitle.trimmingCharacters(in: .whitespaces)
-        day.items.append(item)
+        item.day = day
+        day.items = (day.items ?? []) + [item]
         modelContext.insert(item)
         dismiss()
     }
@@ -389,7 +442,8 @@ struct ParseEmailSheet: View {
             let item = makeItem(from: booking, time: time)
             item.confirmationNumber = booking.confirmationNumber.isEmpty ? nil : booking.confirmationNumber
             item.notes = booking.notes.isEmpty ? nil : booking.notes
-            day.items.append(item)
+            item.day = day
+            day.items = (day.items ?? []) + [item]
             modelContext.insert(item)
         }
         dismiss()

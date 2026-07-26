@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WelcomeView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
     @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
     @State private var neverShowAgain = true
 
@@ -37,7 +38,7 @@ struct WelcomeView: View {
 
                         Text("Your personal travel itinerary planner.\nEverything in one place, right in your pocket.")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.ink2)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 32)
                     }
@@ -79,8 +80,22 @@ struct WelcomeView: View {
                             detail: "Export any itinerary as a beautifully formatted PDF to share or print.",
                             color: .red
                         )
+                        Divider().padding(.leading, 64)
+                        featureRow(
+                            emoji: "🖼️",
+                            title: "Photo Gallery",
+                            detail: "Every photo you add to a journal entry lives in the Gallery tab — browse your memories by trip.",
+                            color: .pink
+                        )
+                        Divider().padding(.leading, 64)
+                        featureRow(
+                            emoji: "✉️",
+                            title: "Send a Postcard",
+                            detail: "Turn any trip photo into a stylized postcard with custom text and share it via Messages, WhatsApp, or email.",
+                            color: .teal
+                        )
                     }
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
                     .padding(.horizontal)
                     .padding(.bottom, 24)
 
@@ -88,14 +103,18 @@ struct WelcomeView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Quick Tips")
                             .font(.headline)
+                            .foregroundStyle(theme.ink)
                             .padding(.bottom, 2)
                         tipRow(icon: "plus.circle.fill", text: "Tap + on a trip to add any type of booking")
                         tipRow(icon: "doc.on.clipboard", text: "Use Email Auto-Parse to import confirmations instantly")
+                        tipRow(icon: "photo.stack", text: "Visit the Gallery tab to browse all your trip photos")
+                        tipRow(icon: "envelope.fill", text: "Tap Send Postcard on any photo to share a stylized card")
+                        tipRow(icon: "airplane.departure", text: "Share your flight status — Taking Off or Landed — right from the flight card")
                         tipRow(icon: "person.2.circle.fill", text: "Share trips with the person icon in the top bar")
                         tipRow(icon: "square.and.arrow.up", text: "Export your itinerary as a PDF anytime")
                     }
                     .padding()
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
                     .padding(.horizontal)
                     .padding(.bottom, 32)
                 }
@@ -108,7 +127,7 @@ struct WelcomeView: View {
                 Toggle(isOn: $neverShowAgain) {
                     Text("Don't show this again")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.ink2)
                 }
                 .padding(.horizontal)
 
@@ -117,15 +136,17 @@ struct WelcomeView: View {
                     dismiss()
                 } label: {
                     Text("Get Started")
-                        .fontWeight(.semibold)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(theme.accent, in: Capsule())
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(.plain)
                 .padding(.horizontal)
                 .padding(.bottom, 24)
             }
-            .background(.regularMaterial)
+            .background(theme.bg)
         }
         .ignoresSafeArea(edges: .bottom)
     }
@@ -145,7 +166,7 @@ struct WelcomeView: View {
                     .fontWeight(.semibold)
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -157,11 +178,11 @@ struct WelcomeView: View {
     private func tipRow(icon: String, text: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
-                .foregroundStyle(.blue)
+                .foregroundStyle(theme.accent)
                 .frame(width: 20)
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.ink2)
         }
     }
 }

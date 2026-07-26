@@ -8,8 +8,9 @@ final class TripDay {
 
     var trip: Trip?
 
+    // CloudKit sync requires to-many relationships be declared as optional arrays.
     @Relationship(deleteRule: .cascade, inverse: \ItineraryItem.day)
-    var items: [ItineraryItem] = []
+    var items: [ItineraryItem]?
 
     init(date: Date) {
         self.id = UUID()
@@ -17,6 +18,6 @@ final class TripDay {
     }
 
     var sortedItems: [ItineraryItem] {
-        items.sorted { ($0.time ?? $0.createdAt) < ($1.time ?? $1.createdAt) }
+        (items ?? []).sorted { ($0.time ?? $0.createdAt) < ($1.time ?? $1.createdAt) }
     }
 }

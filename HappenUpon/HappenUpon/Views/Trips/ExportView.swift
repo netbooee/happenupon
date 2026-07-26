@@ -5,6 +5,7 @@ struct ExportView: View {
     let trip: Trip
     @Environment(VaultStore.self) private var vaultStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
 
     @State private var includeConfirmations = true
     @State private var includeAddresses = true
@@ -25,7 +26,7 @@ struct ExportView: View {
                 Section {
                     Text("Loyalty numbers and emergency contacts are off by default — safe to share with travel companions.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.ink2)
                 }
 
                 Section {
@@ -56,9 +57,11 @@ struct ExportView: View {
                     }
                     Text("Save a full backup of this trip that can be re-imported into HappenUpon later.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.ink2)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(theme.bg)
             .navigationTitle("Export \(trip.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
